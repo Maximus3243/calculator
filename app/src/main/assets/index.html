@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#12040a">
+<title>Калькулятор</title>
+<style>
+  :root {
+    --bg: #12040a;
+    --panel: #1d0610;
+    --key: #2a0a16;
+    --key-active: #4a1426;
+    --op: #3a0d1c;
+    --op-active: #5a1a30;
+    --beige: #e8c9a0;
+    --beige-dim: #a88d6e;
+    --text: #f4e6d2;
+    --muted: #b79b86;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overscroll-behavior: none; user-select: none; -webkit-user-select: none;
+  }
+  .app {
+    height: 100%; max-width: 480px; margin: 0 auto;
+    display: flex; flex-direction: column; gap: 14px;
+    padding: calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 14px);
+  }
+  .display {
+    flex: 1 1 30%; min-height: 150px;
+    display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-end;
+    padding: 18px 20px 16px; gap: 6px; overflow: hidden;
+    background: var(--panel);
+    border: 2px solid var(--beige);
+    border-radius: 24px;
+    box-shadow: inset 0 0 24px rgba(0,0,0,.6), 0 0 14px rgba(232,201,160,.12);
+  }
+  .expr { font-size: 20px; color: var(--beige-dim); min-height: 26px; white-space: nowrap; }
+  .value { font-size: 64px; font-weight: 300; line-height: 1.1; white-space: nowrap; color: var(--beige); }
+  .value.err { color: #ff8a8a; }
+  .keys {
+    flex: 0 0 auto; display: grid; gap: 12px;
+    grid-template-columns: repeat(4, 1fr);
+    grid-auto-rows: minmax(64px, 11vh);
+  }
+  button {
+    border: 1.5px solid var(--beige-dim); border-radius: 20px;
+    background: var(--key); color: var(--text);
+    font: inherit; font-size: 28px; cursor: pointer;
+    transition: transform .06s, background .12s, border-color .12s;
+  }
+  button:active { transform: scale(.95); background: var(--key-active); border-color: var(--beige); }
+  button.op { background: var(--op); color: var(--beige); border-color: var(--beige); font-size: 32px; }
+  button.op:active { background: var(--op-active); }
+  button.fn { background: var(--panel); color: var(--beige); }
+  button.fn:active { background: var(--key-active); }
+  button.eq { background: var(--beige); color: #2a0a16; border-color: var(--beige); font-weight: 700; }
+  button.eq:active { background: #f6dfbd; }
+  /* выбранная операция подсвечивается */
+  button.op.active { background: var(--beige); color: #2a0a16; box-shadow: 0 0 14px rgba(232,201,160,.5); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="display">
+    <div class="expr" id="expr"></div>
+    <div class="value" id="value">0</div>
+  </div>
+  <div class="keys">
+    <button class="fn" data-a="clear" id="clr">AC</button>
+    <button class="fn" data-a="sign">±</button>
+    <button class="fn" data-a="percent">%</button>
+    <button class="op" data-a="op" data-v="÷">÷</button>
+
+    <button data-a="num" data-v="7">7</button>
+    <button data-a="num" data-v="8">8</button>
+    <button data-a="num" data-v="9">9</button>
+    <button class="op" data-a="op" data-v="×">×</button>
+
+    <button data-a="num" data-v="4">4</button>
+    <button data-a="num" data-v="5">5</button>
+    <button data-a="num" data-v="6">6</button>
+    <button class="op" data-a="op" data-v="−">−</button>
+
+    <button data-a="num" data-v="1">1</button>
+    <button data-a="num" data-v="2">2</button>
+    <button data-a="num" data-v="3">3</button>
+    <button class="op" data-a="op" data-v="+">+</button>
+
+    <button data-a="back">⌫</button>
+    <button data-a="num" data-v="0">0</button>
+    <button data-a="dot">,</button>
+    <button class="eq" data-a="eq">=</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  var valueEl = document.getElementById('value');
+  var exprEl = document.getElementById('expr');
+  var clrBtn = document.getElementById('clr');
+
+  var cur = '0';        // то, что вводится сейчас (строка)
+  var prev = null;      // предыдущее число (number)
+  var op = null;        // текущая операция
+  var fresh = false;    // следующая цифра начнёт ввод заново
+  var error = false;
+
+  function calc(a, b, o) {
+    var r;
+    if (o === '+') r = a + b;
+    else if (o === '−') r = a - b;
+    else if (o === '×') r = a * b;
+    else if (o === '÷') { if (b === 0) return null; r = a / b; }
+    return parseFloat(r.toPrecision(12));
+  }
+
+  function fmt(s) {
+    if (s === 'Ошибка') return s;
+    var neg = s[0] === '-';
+    if (neg) s = s.slice(1);
+    var p = s.split('.');
+    var intPart = p[0].replace(/\B(?=(\d{3})+(?!\d))/g, '\u00A0');
+    var out = intPart + (p.length > 1 ? ',' + p[1] : '');
+    return (neg ? '-' : '') + out;
+  }
+
+  function numToStr(n) {
+    if (n === null) return 'Ошибка';
+    var s = String(n);
+    if (/e/i.test(s)) s = n.toExponential(6).replace(/\.?0+e/, 'e');
+    return s;
+  }
+
+  function render() {
+    var s = fmt(cur);
+    valueEl.textContent = s;
+    valueEl.classList.toggle('err', error);
+    // автоматическое уменьшение шрифта
+    var size = 64;
+    if (s.length > 7) size = 52;
+    if (s.length > 10) size = 40;
+    if (s.length > 13) size = 30;
+    valueEl.style.fontSize = size + 'px';
+    exprEl.textContent = (prev !== null && op) ? fmt(numToStr(prev)) + ' ' + op : '';
+    clrBtn.textContent = (cur === '0' && prev === null && !error) ? 'AC' : 'C';
+    var ops = document.querySelectorAll('button.op');
+    for (var i = 0; i < ops.length; i++) {
+      ops[i].classList.toggle('active', fresh && op === ops[i].dataset.v);
+    }
+  }
+
+  function reset() { cur = '0'; prev = null; op = null; fresh = false; error = false; }
+
+  function num(d) {
+    if (error) reset();
+    if (fresh) { cur = '0'; fresh = false; }
+    if (cur === '0') cur = d;
+    else if (cur.replace(/[-.]/g, '').length < 12) cur += d;
+  }
+
+  function dot() {
+    if (error) reset();
+    if (fresh) { cur = '0'; fresh = false; }
+    if (cur.indexOf('.') === -1) cur += '.';
+  }
+
+  function back() {
+    if (error) { reset(); return; }
+    if (fresh) return;
+    cur = cur.length > 1 && !(cur.length === 2 && cur[0] === '-') ? cur.slice(0, -1) : '0';
+  }
+
+  function sign() {
+    if (error || cur === '0') return;
+    cur = cur[0] === '-' ? cur.slice(1) : '-' + cur;
+  }
+
+  function percent() {
+    if (error) return;
+    var v = parseFloat(cur);
+    if (prev !== null && op && (op === '+' || op === '−')) v = prev * v / 100;
+    else v = v / 100;
+    cur = numToStr(parseFloat(v.toPrecision(12)));
+    fresh = false;
+  }
+
+  function setOp(o) {
+    if (error) return;
+    if (prev !== null && op && !fresh) {
+      var r = calc(prev, parseFloat(cur), op);
+      if (r === null) { cur = 'Ошибка'; error = true; prev = null; op = null; return; }
+      prev = r; cur = numToStr(r);
+    } else if (prev === null || !op) {
+      prev = parseFloat(cur);
+    }
+    op = o; fresh = true;
+  }
+
+  function eq() {
+    if (error || prev === null || !op) return;
+    var r = calc(prev, parseFloat(cur), op);
+    if (r === null) { cur = 'Ошибка'; error = true; }
+    else cur = numToStr(r);
+    prev = null; op = null; fresh = true;
+  }
+
+  function clear() {
+    if (cur === '0' && prev === null) reset();
+    else if (error) reset();
+    else if (prev !== null && !fresh) { cur = '0'; } // C: сбросить только текущий ввод
+    else reset();
+  }
+
+  document.querySelector('.keys').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    var a = b.dataset.a, v = b.dataset.v;
+    if (a === 'num') num(v);
+    else if (a === 'dot') dot();
+    else if (a === 'op') setOp(v);
+    else if (a === 'eq') eq();
+    else if (a === 'clear') clear();
+    else if (a === 'back') back();
+    else if (a === 'sign') sign();
+    else if (a === 'percent') percent();
+    if (navigator.vibrate) navigator.vibrate(8);
+    render();
+  });
+
+  // клавиатура (удобно проверять на компьютере)
+  document.addEventListener('keydown', function (e) {
+    var k = e.key;
+    if (/^\d$/.test(k)) num(k);
+    else if (k === '.' || k === ',') dot();
+    else if (k === '+') setOp('+');
+    else if (k === '-') setOp('−');
+    else if (k === '*') setOp('×');
+    else if (k === '/') { e.preventDefault(); setOp('÷'); }
+    else if (k === 'Enter' || k === '=') eq();
+    else if (k === 'Backspace') back();
+    else if (k === 'Escape') reset();
+    else if (k === '%') percent();
+    else return;
+    render();
+  });
+
+  render();
+
+  // тестовый доступ для самопроверки логики
+  window.__calc = { press: function (a, v) {
+    if (a === 'num') num(v); else if (a === 'dot') dot(); else if (a === 'op') setOp(v);
+    else if (a === 'eq') eq(); else if (a === 'clear') clear(); else if (a === 'back') back();
+    else if (a === 'sign') sign(); else if (a === 'percent') percent();
+    return cur;
+  }, reset: reset };
+
+})();
+</script>
+</body>
+</html>
